@@ -1,0 +1,10 @@
+{
+  "name": "airbag-ticket-bot",
+  "version": "1.0.0",
+  "description": "Bot 24/7 para alertar cuando habiliten entradas de Airbag en River",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {}
+}
