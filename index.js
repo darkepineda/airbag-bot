@@ -14,9 +14,9 @@ const PORT = process.env.PORT || 3000;
 // Sector prioritario que más te importa
 const TARGET_SECTOR = 'CAMPO';
 
-// Intervalos aleatorios para comportamiento 100% humano (35 a 55 segundos)
-const MIN_INTERVAL_SEC = 35;
-const MAX_INTERVAL_SEC = 55;
+// Intervalos aleatorios rápidos y seguros (15 a 25 segundos)
+const MIN_INTERVAL_SEC = 15;
+const MAX_INTERVAL_SEC = 25;
 
 // Pausa de 15 minutos al detectar tu entrada de CAMPO GENERAL para comprar tranquilo
 const PURCHASE_PAUSE_MS = 15 * 60 * 1000;
