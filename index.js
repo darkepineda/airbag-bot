@@ -11,14 +11,14 @@ const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || '1959755841';
 const EVENT_URL = 'https://www.allaccess.com.ar/event/airbag';
 const PORT = process.env.PORT || 3000;
 
-// Sector que buscas: 'CAMPO'
-const TARGET_SECTOR = (process.env.TARGET_SECTOR || 'CAMPO').toUpperCase();
+// Sector prioritario que más te importa
+const TARGET_SECTOR = 'CAMPO';
 
 // Intervalos aleatorios para comportamiento 100% humano (35 a 55 segundos)
 const MIN_INTERVAL_SEC = 35;
 const MAX_INTERVAL_SEC = 55;
 
-// Pausa de 15 minutos al detectar entradas para que compres con total tranquilidad
+// Pausa de 15 minutos al detectar tu entrada de CAMPO GENERAL para comprar tranquilo
 const PURCHASE_PAUSE_MS = 15 * 60 * 1000;
 
 let checkCount = 0;
@@ -27,6 +27,7 @@ let lastStatus = 'Iniciando...';
 let currentlyAvailableSectors = [];
 let nextCheckInSeconds = 0;
 let isPausedForPurchase = false;
+let lastNotifiedOtherSectors = ''; // Para no spamear si una platea queda abierta
 
 // ==========================================
 // SERVIDOR WEB (Para que la nube lo mantenga vivo)
@@ -34,10 +35,9 @@ let isPausedForPurchase = false;
 const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({
-        name: 'Bot Airbag River 24/7 (Modo Incógnito & Seguro)',
-        status: isPausedForPurchase ? 'PAUSADO 15 MIN POR COMPRA EN CURSO' : 'ACTIVO Y VIGILANDO',
-        seguridad: 'MODO INCOGNITO TOTAL (Sin cookies, IP aislada en la nube, tiempos humanos)',
-        sectorBuscado: TARGET_SECTOR,
+        name: 'Bot Airbag River 24/7 (Prioridad CAMPO + Alertas Generales)',
+        status: isPausedForPurchase ? 'PAUSADO 15 MIN POR COMPRA DE CAMPO' : 'ACTIVO Y VIGILANDO',
+        sectorFavorito: TARGET_SECTOR,
         sectoresConEntradasAhora: currentlyAvailableSectors,
         checksRealizados: checkCount,
         ultimoChequeo: lastCheckTime,
@@ -49,10 +49,8 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, () => {
     console.log(`[Servidor] Escuchando en el puerto ${PORT}`);
-    console.log(`[Seguridad] Modo Incognito activo (sin cookies ni sesion guardada)`);
-    console.log(`[Seguridad] Tiempos humanos variables (${MIN_INTERVAL_SEC}s - ${MAX_INTERVAL_SEC}s)`);
-    console.log(`[Seguridad] Pausa post-alerta de 15 minutos activada`);
-    console.log(`[Bot] Buscando específicamente entradas para: "${TARGET_SECTOR}"`);
+    console.log(`[Bot] Vigilando AllAccess con PRIORIDAD ABSOLUTA en: "${TARGET_SECTOR}"`);
+    console.log(`[Bot] Tambien se avisara si aparece cualquier otra entrada disponible`);
 });
 
 // ==========================================
@@ -112,7 +110,7 @@ function parseAvailableSectors(html) {
 }
 
 // ==========================================
-// CONSULTAR ALLACCESS (MODO INCÓGNITO TOTAL)
+// CONSULTAR ALLACCESS
 // ==========================================
 async function checkAllAccess() {
     checkCount++;
@@ -120,10 +118,9 @@ async function checkAllAccess() {
     lastCheckTime = now;
 
     try {
-        // Cabeceras de incógnito total: sin cookies, sin caché, simulando navegador limpio
         const response = await fetch(EVENT_URL, {
             method: 'GET',
-            credentials: 'omit', // No enviar ni guardar cookies
+            credentials: 'omit',
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
                 'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
@@ -146,50 +143,63 @@ async function checkAllAccess() {
 
         if (availableSectors.length === 0) {
             lastStatus = 'AGOTADO TOTAL (Sin sectores disponibles)';
+            lastNotifiedOtherSectors = ''; // Reiniciar
             console.log(`[${now}] [#${checkCount}] Estado: TODO AGOTADO - Vigilando...`);
             scheduleNextCheck();
             return;
         }
 
-        // Buscar si está el sector deseado (ej: CAMPO)
-        const matchingSectors = availableSectors.filter(s => {
-            if (!TARGET_SECTOR) return true;
-            return s.name.toUpperCase().includes(TARGET_SECTOR);
-        });
+        // 1. VERIFICAR SI HAY ENTRADAS DE CAMPO GENERAL (PRIORIDAD MÁXIMA)
+        const campoSectors = availableSectors.filter(s => s.name.toUpperCase().includes(TARGET_SECTOR));
 
-        if (matchingSectors.length === 0) {
-            // Hay entradas de otros sectores (ej: Platea $120.000)
-            const otros = availableSectors.map(s => `${s.name} ($${s.price})`).join(', ');
-            lastStatus = `Hay entradas pero no de ${TARGET_SECTOR}: ${otros}`;
-            console.log(`[${now}] [#${checkCount}] Aviso: Hay entradas de otros sectores (${otros}) - Esperando ${TARGET_SECTOR}...`);
-            scheduleNextCheck();
+        if (campoSectors.length > 0) {
+            // ¡¡¡CAMPO GENERAL DETECTADO!!!
+            lastStatus = `¡¡¡${TARGET_SECTOR} DISPONIBLE!!!`;
+            console.log(`\n🚨🚨🚨 [${now}] ¡¡¡ENTRADAS DE CAMPO GENERAL DISPONIBLES EN ALLACCESS!!! 🚨🚨🚨`);
+
+            let campoDetails = campoSectors.map(s => `• <b>${s.name}</b>: $${s.price} (Cupos: ${s.cupos || 'Disponibles'})`).join('\n');
+
+            const alertMsg = `🚨🚨🚨 <b>¡¡¡ATENCIÓN URGENTE: SE LIBERÓ CAMPO GENERAL EN RIVER!!!</b> 🚨🚨🚨\n\n`
+                + `¡Habilitaron la entrada que buscabas!\n\n`
+                + `<b>Detalles:</b>\n${campoDetails}\n\n`
+                + `👉 <a href="${EVENT_URL}">HACER CLIC AQUÍ PARA COMPRAR URGENTE</a>\n\n`
+                + `<i>(El bot se pausó automáticamente por 15 minutos para que compres con total tranquilidad y sin actividad de red).</i>`;
+
+            await sendTelegram(alertMsg);
+
+            // Pausa de seguridad de 15 minutos para tu compra de Campo
+            isPausedForPurchase = true;
+            console.log(`[Seguridad] Bot en pausa por 15 minutos mientras compras Campo General.`);
+
+            setTimeout(() => {
+                isPausedForPurchase = false;
+                console.log('[Seguridad] Fin de la pausa. Reanudando monitoreo normal...');
+                scheduleNextCheck();
+            }, PURCHASE_PAUSE_MS);
             return;
         }
 
-        // ¡¡¡CAMPO GENERAL DETECTADO!!!
-        lastStatus = `¡¡¡${TARGET_SECTOR} DISPONIBLE!!!`;
-        console.log(`\n🚨🚨🚨 [${now}] ¡¡¡ENTRADAS DE ${TARGET_SECTOR} DISPONIBLES EN ALLACCESS!!! 🚨🚨🚨`);
+        // 2. SI NO ES CAMPO PERO HAY OTROS SECTORES (EJ: PLATEA), TE AVISA DE FORMA INFORMATIVA
+        const otrosStr = availableSectors.map(s => `• ${s.name}: $${s.price}`).join('\n');
+        const signature = availableSectors.map(s => s.name).sort().join('|');
 
-        let sectorsDetails = matchingSectors.map(s => `• <b>${s.name}</b>: $${s.price} (Cupos detectados: ${s.cupos || 'Disponibles'})`).join('\n');
+        lastStatus = `Entradas de otros sectores: ${currentlyAvailableSectors.join(', ')}`;
+        console.log(`[${now}] [#${checkCount}] Aviso: Hay entradas de otro sector (${currentlyAvailableSectors.join(', ')}) - Vigilando CAMPO...`);
 
-        const alertMsg = `🚨 <b>¡¡¡HAY ENTRADAS PARA ${TARGET_SECTOR} EN RIVER!!!</b>\n\n`
-            + `¡Se acaban de habilitar las entradas que buscabas!\n\n`
-            + `<b>Sectores disponibles:</b>\n${sectorsDetails}\n\n`
-            + `👉 <a href="${EVENT_URL}">HACER CLIC AQUÍ PARA COMPRAR URGENTE</a>\n\n`
-            + `<i>(El bot se pausó automáticamente por 15 minutos para no interferir con tu compra).</i>`;
+        // Solo notificar si cambió la lista de plateas para no spamear cada 40 segundos
+        if (lastNotifiedOtherSectors !== signature) {
+            lastNotifiedOtherSectors = signature;
 
-        await sendTelegram(alertMsg);
+            const infoMsg = `🎟️ <b>[ALLACCESS] Se liberaron entradas de otro sector</b>\n\n`
+                + `<i>(Aviso informativo: No es Campo General, pero hay lugares disponibles)</i>\n\n`
+                + `<b>Sectores disponibles:</b>\n${otrosStr}\n\n`
+                + `👉 <a href="${EVENT_URL}">Ver en AllAccess</a>\n\n`
+                + `<i>El bot sigue buscando activamente tu entrada de <b>CAMPO GENERAL</b>...</i>`;
 
-        // PAUSA DE SEGURIDAD DE 15 MINUTOS PARA TU COMPRA
-        isPausedForPurchase = true;
-        console.log(`[Seguridad] Bot en pausa por 15 minutos mientras compras. Reanudando a las: ` +
-            new Date(Date.now() + PURCHASE_PAUSE_MS).toLocaleTimeString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' }));
+            await sendTelegram(infoMsg);
+        }
 
-        setTimeout(() => {
-            isPausedForPurchase = false;
-            console.log('[Seguridad] Fin de la pausa de 15 minutos. Reanudando monitoreo normal...');
-            scheduleNextCheck();
-        }, PURCHASE_PAUSE_MS);
+        scheduleNextCheck();
 
     } catch (err) {
         lastStatus = `Error: ${err.message}`;
@@ -202,7 +212,6 @@ async function checkAllAccess() {
 // PLANIFICAR PRÓXIMO CHEQUEO CON TIEMPO ALEATORIO
 // ==========================================
 function scheduleNextCheck() {
-    // Generar intervalo aleatorio entre MIN_INTERVAL_SEC y MAX_INTERVAL_SEC (ej: entre 35s y 55s)
     nextCheckInSeconds = Math.floor(Math.random() * (MAX_INTERVAL_SEC - MIN_INTERVAL_SEC + 1)) + MIN_INTERVAL_SEC;
     setTimeout(checkAllAccess, nextCheckInSeconds * 1000);
 }
