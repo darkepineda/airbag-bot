@@ -12,9 +12,15 @@ const EVENT_URL = 'https://www.allaccess.com.ar/event/airbag';
 const CHECK_INTERVAL_MS = 30 * 1000; // 30 segundos
 const PORT = process.env.PORT || 3000;
 
+// SECTOR ESPECÍFICO QUE BUSCAS:
+// Si está en 'CAMPO', solo te alertará cuando haya Campo General o Campo.
+// Si lo dejas vacío '', te alertará para cualquier sector.
+const TARGET_SECTOR = (process.env.TARGET_SECTOR || 'CAMPO').toUpperCase();
+
 let checkCount = 0;
 let lastCheckTime = 'Aún no iniciado';
 let lastStatus = 'Iniciando...';
+let currentlyAvailableSectors = [];
 
 // ==========================================
 // SERVIDOR WEB (Para que la nube lo mantenga vivo)
@@ -22,8 +28,10 @@ let lastStatus = 'Iniciando...';
 const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({
-        name: 'Bot Airbag River 24/7',
+        name: 'Bot Airbag River 24/7 (Filtro por Sector)',
         status: 'ACTIVO Y VIGILANDO',
+        sectorBuscado: TARGET_SECTOR || 'TODOS',
+        sectoresConEntradasAhora: currentlyAvailableSectors,
         checksRealizados: checkCount,
         ultimoChequeo: lastCheckTime,
         ultimoEstadoAllAccess: lastStatus,
@@ -33,6 +41,7 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, () => {
     console.log(`[Servidor] Escuchando en el puerto ${PORT}`);
+    console.log(`[Bot] Buscando específicamente entradas para: "${TARGET_SECTOR}"`);
     console.log(`[Bot] Monitoreando AllAccess cada 30 segundos 24/7...`);
 });
 
@@ -63,6 +72,38 @@ async function sendTelegram(message) {
 }
 
 // ==========================================
+// EXTRAER SECTORES DISPONIBLES DEL HTML
+// ==========================================
+function parseAvailableSectors(html) {
+    const list = [];
+    const start = html.indexOf('"sectors":[');
+    const chartIdx = html.indexOf('}],"chartURL"', start);
+
+    if (start !== -1 && chartIdx !== -1) {
+        try {
+            const jsonStr = html.substring(start + 10, chartIdx + 2);
+            const sectors = JSON.parse(jsonStr);
+
+            for (const s of sectors) {
+                const availRates = (s.rates || []).filter(r => r.available === true || (r.availability && r.availability > 0));
+                if (availRates.length > 0) {
+                    const price = availRates[0].price;
+                    const totalCupos = availRates.reduce((acc, r) => acc + (r.availability || 0), 0);
+                    list.push({
+                        name: s.name,
+                        price: price,
+                        cupos: totalCupos
+                    });
+                }
+            }
+        } catch (e) {
+            // Error de parseo json
+        }
+    }
+    return list;
+}
+
+// ==========================================
 // CONSULTAR ALLACCESS
 // ==========================================
 async function checkAllAccess() {
@@ -86,33 +127,45 @@ async function checkAllAccess() {
         }
 
         const html = await response.text();
+        const availableSectors = parseAvailableSectors(html);
+        currentlyAvailableSectors = availableSectors.map(s => `${s.name} ($${s.price})`);
 
-        // Buscar flags de estado en el JSON interno de AllAccess
-        const mStatus = html.match(/"salesStatus"\s*:\s*"([^"]+)"/);
-        const mAvail = html.match(/"available"\s*:\s*(true|false)/);
-
-        const salesStatus = mStatus ? mStatus[1] : null;
-        const available = mAvail ? mAvail[1] === 'true' : null;
-
-        const hasTickets = (available === true) || (salesStatus && salesStatus !== 'SOLD_OUT');
-
-        if (!hasTickets) {
-            lastStatus = `AGOTADO (${salesStatus || 'SOLD_OUT'})`;
-            console.log(`[${now}] [#${checkCount}] Estado: AGOTADO (${salesStatus || 'SOLD_OUT'}) - Vigilando...`);
-        } else {
-            lastStatus = `¡¡¡DISPONIBLE!!! (${salesStatus}, available: ${available})`;
-            console.log(`\n🚨🚨🚨 [${now}] ¡¡¡ENTRADAS DETECTADAS EN ALLACCESS!!! 🚨🚨🚨`);
-            console.log(`Estado: ${lastStatus}`);
-
-            const alertMsg = `🚨 <b>¡¡¡HAY ENTRADAS PARA AIRBAG EN RIVER!!!</b>\n\n`
-                + `El estado cambió a disponible en AllAccess.\n\n`
-                + `👉 <a href="${EVENT_URL}">HACER CLIC AQUÍ PARA COMPRAR URGENTE</a>`;
-
-            await sendTelegram(alertMsg);
-
-            // Pausa de 60 segundos tras notificar para no saturar
-            await new Promise(r => setTimeout(r, 60000));
+        if (availableSectors.length === 0) {
+            lastStatus = 'AGOTADO TOTAL (Sin sectores disponibles)';
+            console.log(`[${now}] [#${checkCount}] Estado: TODO AGOTADO - Vigilando...`);
+            return;
         }
+
+        // Hay sectores disponibles. Verificamos si alguno coincide con el que busca el usuario (ej: CAMPO)
+        const matchingSectors = availableSectors.filter(s => {
+            if (!TARGET_SECTOR) return true; // Si no hay filtro, alerta de cualquier sector
+            return s.name.toUpperCase().includes(TARGET_SECTOR);
+        });
+
+        if (matchingSectors.length === 0) {
+            // Hay entradas pero son de otro sector (ej: Platea $120.000)
+            const otros = availableSectors.map(s => `${s.name} ($${s.price})`).join(', ');
+            lastStatus = `Hay entradas pero no de ${TARGET_SECTOR}: ${otros}`;
+            console.log(`[${now}] [#${checkCount}] Aviso: Hay entradas disponibles pero NO de ${TARGET_SECTOR} (${otros}) - Esperando ${TARGET_SECTOR}...`);
+            return;
+        }
+
+        // ¡¡¡SE ENCONTRÓ EL SECTOR DESEADO (CAMPO GENERAL)!!!
+        lastStatus = `¡¡¡${TARGET_SECTOR} DISPONIBLE!!!`;
+        console.log(`\n🚨🚨🚨 [${now}] ¡¡¡ENTRADAS DE ${TARGET_SECTOR} DISPONIBLES EN ALLACCESS!!! 🚨🚨🚨`);
+
+        let sectorsDetails = matchingSectors.map(s => `• <b>${s.name}</b>: $${s.price} (Cupos detectados: ${s.cupos || 'Disponibles'})`).join('\n');
+
+        const alertMsg = `🚨 <b>¡¡¡HAY ENTRADAS PARA ${TARGET_SECTOR} EN RIVER!!!</b>\n\n`
+            + `¡Se acaban de habilitar las entradas que buscabas!\n\n`
+            + `<b>Sectores disponibles:</b>\n${sectorsDetails}\n\n`
+            + `👉 <a href="${EVENT_URL}">HACER CLIC AQUÍ PARA COMPRAR URGENTE</a>`;
+
+        await sendTelegram(alertMsg);
+
+        // Pausa de 60 segundos tras notificar para no saturar
+        await new Promise(r => setTimeout(r, 60000));
+
     } catch (err) {
         lastStatus = `Error: ${err.message}`;
         console.log(`[${now}] [#${checkCount}] Error temporal: ${err.message}`);
